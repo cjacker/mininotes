@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"html/template"
@@ -8,33 +9,33 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/russross/blackfriday/v2"
+	// 给chroma的html包设置别名：chromaHtml
+	chromaHtml "github.com/alecthomas/chroma/v2/formatters/html"
+	"github.com/yuin/goldmark"
+	highlighting "github.com/yuin/goldmark-highlighting/v2"
+	"github.com/yuin/goldmark/extension"
+	// 给goldmark的html包设置别名：goldmarkHtml
+	goldmarkHtml "github.com/yuin/goldmark/renderer/html"
 )
 
 // Global variable to store the full path of note.md
 var noteFilePath string
 
-// Initialize function: check and create directory/file, initialize file path
 func init() {
-	// Get user home directory
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		panic(fmt.Sprintf("Failed to get user home directory: %v", err))
 	}
 
-	// Concatenate .mininotes directory path
 	notesDir := filepath.Join(homeDir, ".mininotes")
-	// Concatenate note.md file path
 	noteFilePath = filepath.Join(notesDir, "note.md")
 
-	// Check and create .mininotes directory (create if not exists, permission 0755)
 	if err := os.MkdirAll(notesDir, 0755); err != nil {
 		panic(fmt.Sprintf("Failed to create .mininotes directory: %v", err))
 	}
 
-	// Check if note.md exists, create and write initial content if not
 	if _, err := os.Stat(noteFilePath); os.IsNotExist(err) {
-		initialContent := "# MiniNotes\n\nThis is your mini notes file, you can edit and save it directly in the browser.\n\n## Usage\n- Click the \"Edit Notes\" button at the top of the page to enter edit mode\n- Click the \"Save Notes\" button after editing to take effect\n- Supports common Markdown syntax:\n  - Tables\n  | Header 1 | Header 2 |\n  |----------|----------|\n  | Content 1 | Content 2 |\n  - Strikethrough: ~~deleted content~~\n  - Code blocks, lists, headings, etc."
+		initialContent := "# MiniNotes\n\nThis is your mini notes file, you can edit and save it directly in the browser.\n\n## Usage\n- Click the \"Edit Notes\" button at the top of the page to enter edit mode\n- Click the \"Save Notes\" button after editing to take effect\n- Supports common Markdown syntax:\n  - Tables\n  | Header 1 | Header 2 |\n  |----------|----------|\n  | Content 1 | Content 2 |\n  - Strikethrough: ~~deleted content~~\n  - Code blocks with syntax highlighting:\n```go\npackage main\nimport \"fmt\"\nfunc main() {\n    fmt.Println(\"Hello MiniNotes!\")\n}\n```"
 		if err := os.WriteFile(noteFilePath, []byte(initialContent), 0644); err != nil {
 			panic(fmt.Sprintf("Failed to create note.md file: %v", err))
 		}
@@ -44,38 +45,101 @@ func init() {
 	}
 }
 
-// Index page handler: render Markdown to HTML with blackfriday v2 (close to GitHub style)
+// 完全修复的 Markdown 渲染函数
+func renderMarkdown(content []byte) ([]byte, error) {
+	// 1. 配置 goldmark 实例（修复所有接口/选项错误）
+	md := goldmark.New(
+		// 配置 HTML 渲染器选项（替代原错误的 NewRenderer 方式）
+		goldmark.WithRendererOptions(
+			goldmarkHtml.WithUnsafe(),    // 允许渲染原始 HTML
+			goldmarkHtml.WithHardWraps(), // 换行符转为 <br>
+			goldmarkHtml.WithXHTML(),     // 兼容 XHTML
+		),
+		goldmark.WithExtensions(
+			extension.GFM, // 支持 GitHub Flavored Markdown（表格、删除线、任务列表等）
+			// 配置代码高亮插件（修复 WithFormatter 未定义问题）
+			highlighting.NewHighlighting(
+				highlighting.WithStyle("github"), // 设置 GitHub 风格高亮
+				highlighting.WithFormatOptions(
+					// chroma 格式化器选项（修复 WithHighlightStyle 未定义）
+					chromaHtml.WithLineNumbers(false), // 不显示行号
+					chromaHtml.WithClasses(true),      // 使用 CSS 类（适配 github-markdown-css）
+				),
+			),
+		),
+	)
+
+	// 2. 使用 bytes.Buffer 接收渲染结果（修复 io.Writer 不兼容问题）
+	var buf bytes.Buffer
+	if err := md.Convert(content, &buf); err != nil {
+		return nil, fmt.Errorf("failed to render markdown: %w", err)
+	}
+
+	return buf.Bytes(), nil
+}
+
+// Index page handler
 func indexHandler(w http.ResponseWriter, r *http.Request) {
-	// Read note.md content
 	content, err := os.ReadFile(noteFilePath)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to read note file: %v", err), http.StatusInternalServerError)
 		return
 	}
 
-	// Core configuration: correct rendering parameters for blackfriday v2
-	extensions := blackfriday.CommonExtensions
-	renderer := blackfriday.NewHTMLRenderer(blackfriday.HTMLRendererParameters{
-		Flags: blackfriday.HTMLFlagsNone,
-	})
-	htmlContent := blackfriday.Run(content,
-		blackfriday.WithExtensions(extensions),
-		blackfriday.WithRenderer(renderer),
-	)
+	// 渲染 Markdown 为 HTML
+	htmlContent, err := renderMarkdown(content)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 
-	// Page template: keep GitHub-style CSS
 	pageTemplate := `
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <title>MiniNotes</title>
+    <!-- GitHub 风格 Markdown 样式 -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/github-markdown-css/5.5.1/github-markdown.min.css">
+    <!-- 代码高亮样式（匹配 GitHub） -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css">
     <style>
-        .markdown-body { box-sizing: border-box; min-width: 200px; max-width: 980px; margin: 0 auto; padding: 45px; }
-        .header { max-width: 980px; margin: 20px auto; padding: 0 20px; display: flex; justify-content: flex-end; }
-        .btn { padding: 8px 16px; background: #0366d6; color: white; border: none; border-radius: 6px; cursor: pointer; text-decoration: none; }
-        .btn:hover { background: #005cc5; }
+        .markdown-body { 
+            box-sizing: border-box; 
+            min-width: 200px; 
+            max-width: 980px; 
+            margin: 0 auto; 
+            padding: 45px; 
+            line-height: 1.6;
+        }
+        .header { 
+            max-width: 980px; 
+            margin: 20px auto; 
+            padding: 0 20px; 
+            display: flex; 
+            justify-content: flex-end; 
+        }
+        .btn { 
+            padding: 8px 16px; 
+            background: #0366d6; 
+            color: white; 
+            border: none; 
+            border-radius: 6px; 
+            cursor: pointer; 
+            text-decoration: none; 
+            font-size: 14px;
+        }
+        .btn:hover { 
+            background: #005cc5; 
+        }
+        /* 补充任务列表样式 */
+        .markdown-body .task-list-item {
+            list-style-type: none;
+        }
+        .markdown-body .task-list-item-checkbox {
+            margin: 0 0.2em 0.25em -1.6em;
+            vertical-align: middle;
+        }
     </style>
 </head>
 <body>
@@ -89,7 +153,6 @@ func indexHandler(w http.ResponseWriter, r *http.Request) {
 </html>
 `
 
-	// Parse and execute template
 	tmpl, err := template.New("index").Parse(pageTemplate)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to parse template: %v", err), http.StatusInternalServerError)
@@ -107,16 +170,14 @@ func indexHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Edit page handler: display edit box (buttons moved to top)
+// Edit page handler
 func editHandler(w http.ResponseWriter, r *http.Request) {
-	// Read original note.md content
 	content, err := os.ReadFile(noteFilePath)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to read note file: %v", err), http.StatusInternalServerError)
 		return
 	}
 
-	// Edit page template: buttons moved above textarea, optimized spacing
 	editTemplate := `
 <!DOCTYPE html>
 <html lang="en">
@@ -125,29 +186,39 @@ func editHandler(w http.ResponseWriter, r *http.Request) {
     <title>Edit MiniNotes</title>
     <style>
         .container { max-width: 980px; margin: 20px auto; padding: 0 20px; }
-        .btn-group { margin-bottom: 15px; } /* Add spacing between button group and textarea */
-        .btn { padding: 8px 16px; background: #28a745; color: white; border: none; border-radius: 6px; cursor: pointer; margin-right: 10px; }
+        .btn-group { margin-bottom: 15px; display: flex; gap: 10px; }
+        .btn { padding: 8px 16px; background: #28a745; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; }
         .btn-cancel { background: #6c757d; }
         .btn:hover { opacity: 0.9; }
-        textarea { width: 100%; height: 600px; padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-family: monospace; font-size: 14px; }
+        textarea { 
+            width: 100%; 
+            height: 700px; 
+            padding: 15px; 
+            border: 1px solid #ddd; 
+            border-radius: 6px; 
+            font-family: 'Consolas', 'Monaco', monospace; 
+            font-size: 14px; 
+            line-height: 1.6; 
+            resize: vertical;
+        }
+        .hint { color: #666; font-size: 12px; margin-bottom: 8px; }
     </style>
 </head>
 <body>
     <div class="container">
         <form method="POST" action="/save">
-            <!-- Buttons moved above textarea -->
             <div class="btn-group">
                 <button type="submit" class="btn">Save Notes</button>
                 <a href="/" class="btn btn-cancel">Cancel</a>
             </div>
-            <textarea name="content">{{.Content}}</textarea>
+            <div class="hint">Supports GFM (Tables, Task Lists) and syntax highlighting for code blocks</div>
+            <textarea name="content" spellcheck="false">{{.Content}}</textarea>
         </form>
     </div>
 </body>
 </html>
 `
 
-	// Parse and execute edit template
 	tmpl, err := template.New("edit").Parse(editTemplate)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("Failed to parse edit template: %v", err), http.StatusInternalServerError)
@@ -165,54 +236,41 @@ func editHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Save handler: receive edited content and write to file
+// Save handler
 func saveHandler(w http.ResponseWriter, r *http.Request) {
-	// Only allow POST method
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST method only", http.StatusMethodNotAllowed)
 		return
 	}
 
-	// Parse form data
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to parse form: %v", err), http.StatusBadRequest)
 		return
 	}
 
-	// Get edited content
 	newContent := r.PostForm.Get("content")
-	if newContent == "" {
-		http.Error(w, "Note content cannot be empty", http.StatusBadRequest)
-		return
-	}
-
-	// Write new content to note.md
+	// 允许空内容（更灵活）
 	if err := os.WriteFile(noteFilePath, []byte(newContent), 0644); err != nil {
 		http.Error(w, fmt.Sprintf("Failed to save note: %v", err), http.StatusInternalServerError)
 		return
 	}
 
-	// Redirect to index page after successful save
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func main() {
-	// Define command line flags for port (support both -p and --port)
 	var port string
 	flag.StringVar(&port, "port", "8080", "Specify the server port (default: 8080)")
 	flag.StringVar(&port, "p", "8080", "Short flag for server port (default: 8080)")
 	flag.Parse()
 
-	// Register routes
-	http.HandleFunc("/", indexHandler)    // Index page: render Markdown
-	http.HandleFunc("/edit", editHandler) // Edit page: display edit box
-	http.HandleFunc("/save", saveHandler) // Save endpoint: save edited content
+	http.HandleFunc("/", indexHandler)
+	http.HandleFunc("/edit", editHandler)
+	http.HandleFunc("/save", saveHandler)
 
-	// Start HTTP server
 	listenAddr := fmt.Sprintf(":%s", port)
 	fmt.Printf("MiniNotes service started, visit http://localhost%s to view/edit notes\n", listenAddr)
 	fmt.Printf("Note file path: %s\n", noteFilePath)
-	fmt.Printf("Use --port or -p to specify your port number, default to 8080\n")
 	if err := http.ListenAndServe(listenAddr, nil); err != nil {
 		panic(fmt.Sprintf("Failed to start HTTP server: %v", err))
 	}
