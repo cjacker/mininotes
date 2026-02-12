@@ -189,6 +189,7 @@ func editHandler(w http.ResponseWriter, r *http.Request) {
         .btn-group { margin-bottom: 15px; display: flex; gap: 10px; }
         .btn { padding: 8px 16px; background: #28a745; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 14px; }
         .btn-cancel { background: #6c757d; }
+        .btn-date { background: #17a2b8; }
         .btn:hover { opacity: 0.9; }
         textarea { 
             width: 100%; 
@@ -210,11 +211,37 @@ func editHandler(w http.ResponseWriter, r *http.Request) {
             <div class="btn-group">
                 <button type="submit" class="btn">Save Notes</button>
                 <a href="/" class="btn btn-cancel">Cancel</a>
+                <button type="button" class="btn btn-date" onclick="insertCurrentDate()">Insert Date</button>
             </div>
             <div class="hint">Supports GFM (Tables, Task Lists) and syntax highlighting for code blocks</div>
-            <textarea name="content" spellcheck="false">{{.Content}}</textarea>
+            <textarea name="content" id="noteContent" spellcheck="false">{{.Content}}</textarea>
         </form>
     </div>
+
+    <script>
+        function insertCurrentDate() {
+            const textarea = document.getElementById('noteContent');
+            const now = new Date();
+            const weekDays = ['日', '一', '二', '三', '四', '五', '六'];
+            const year = now.getFullYear();
+            const month = String(now.getMonth() + 1).padStart(2, '0');
+            const day = String(now.getDate()).padStart(2, '0');
+            const weekDay = weekDays[now.getDay()];
+            // 修复：使用字符串拼接替代模板字符串，转义换行符
+            const dateStr ='# ' + year + '年 ' + month + '月 ' + day + '日 星期' + weekDay + '\n';
+            // 拼接新内容：日期行 + 换行 + 原内容
+            const newContent = dateStr + '\n' + textarea.value;
+            
+            // 替换文本并计算光标位置
+            textarea.value = newContent;
+            // 光标位置 = 日期字符串长度 + 1（第二行开头）
+            const cursorPos = dateStr.length;
+            
+            // 设置光标位置
+            textarea.focus();
+            textarea.setSelectionRange(cursorPos, cursorPos);
+        }
+    </script>
 </body>
 </html>
 `
