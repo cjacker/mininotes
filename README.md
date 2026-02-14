@@ -44,6 +44,7 @@ go install github.com/cjacker/mininotes@latest
 3. Make changes to your notes (supports standard Markdown syntax)
 4. Click "Save Notes" to save changes (written to `~/.mininotes/note.md`)
 5. Click "Cancel" to discard changes and return to the view page
+6. Usually I use current date as Heading 1, Click "Insert date" will insert current date at the top of text.
 
 ## File Location
 Your notes are stored in the auto-created file:
